@@ -1,0 +1,32 @@
+name: SBFspot (local)
+version: "0.1.0"
+slug: sbfspot_local
+description: SBFspot over Bluetooth for the SMA inverter, every minute, MQTT only (no database)
+url: "https://github.com/habuild/hassio-addons"
+arch:
+  - amd64
+init: false
+startup: application
+boot: auto
+host_network: true
+host_dbus: true
+services:
+  - mqtt:need
+options:
+  BTAddress: "00:00:00:00:00:00"
+  Password: "0000"
+  Plantname: "garage"
+  Latitude: "0.0"
+  Longitude: "0.0"
+  Timezone: "Australia/Melbourne"
+  PollCron: "* 5-21 * * *"
+  LogLevel: "info"
+schema:
+  BTAddress: str
+  Password: password
+  Plantname: match(^[a-z0-9_]+$)
+  Latitude: str
+  Longitude: str
+  Timezone: str
+  PollCron: str
+  LogLevel: list(debug|info)

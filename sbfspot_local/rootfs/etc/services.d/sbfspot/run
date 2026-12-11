@@ -1,0 +1,126 @@
+#!/usr/bin/with-contenv bashio
+# ==============================================================================
+# SBFspot (local): write SBFspot.cfg, publish HA MQTT discovery, run cron.
+# ==============================================================================
+
+CFG=/usr/bin/sbfspot/SBFspot.cfg
+ENVF=/usr/bin/sbfspot/poll.env
+
+BT="$(bashio::config 'BTAddress')"
+PASS="$(bashio::config 'Password')"
+PLANT="$(bashio::config 'Plantname')"
+LAT="$(bashio::config 'Latitude')"
+LON="$(bashio::config 'Longitude')"
+TZ_NAME="$(bashio::config 'Timezone')"
+CRON="$(bashio::config 'PollCron')"
+
+if ! bashio::services.available mqtt; then
+  bashio::exit.nok "No MQTT broker service available"
+fi
+MQ_HOST="$(bashio::services mqtt host)"
+MQ_PORT="$(bashio::services mqtt port)"
+MQ_USER="$(bashio::services mqtt username)"
+MQ_PASS="$(bashio::services mqtt password)"
+
+STATE_TOPIC="sbfspot/${PLANT}/state"
+STATUS_TOPIC="sbfspot/${PLANT}/status"
+
+cat > "$CFG" <<CFGEOF
+BTAddress=${BT}
+LocalBTAddress=00:00:00:00:00:00
+Password=${PASS}
+MIS_Enabled=0
+Plantname=${PLANT}
+OutputPath=/data/sbfspot/%Y
+OutputPathEvents=/data/sbfspot/%Y/events
+Latitude=${LAT}
+Longitude=${LON}
+CalculateMissingSpotValues=1
+DateTimeFormat=%Y-%m-%dT%H:%M:%S
+DateFormat=%Y-%m-%d
+DecimalPoint=point
+TimeFormat=%H:%M:%S
+SynchTime=0
+SynchTimeLow=1
+SynchTimeHigh=3600
+SunRSOffset=900
+Locale=en-US
+Timezone=${TZ_NAME}
+BTConnectRetries=5
+CSV_Export=0
+CSV_ExtendedHeader=0
+CSV_Header=0
+CSV_SaveZeroPower=0
+CSV_Delimiter=semicolon
+CSV_Spot_TimeSource=Computer
+CSV_Spot_WebboxHeader=0
+MQTT_Publisher=/usr/bin/mosquitto_pub
+MQTT_Host=${MQ_HOST}
+MQTT_Port=${MQ_PORT}
+MQTT_Topic=${STATE_TOPIC}
+MQTT_ItemFormat="{key}": {value}
+MQTT_ItemDelimiter=comma
+MQTT_PublisherArgs=-h {host} -p ${MQ_PORT} -u ${MQ_USER} -P ${MQ_PASS} -t {topic} -m "{{message}}"
+MQTT_Data=Timestamp,InvSerial,InvStatus,InvGridRelay,InvTemperature,EToday,ETotal,GridFreq,PACTot,UAC1,IAC1,PDCTot,UDC1,UDC2,IDC1,IDC2,PDC1,PDC2,BTSignal
+CFGEOF
+chmod 600 "$CFG"
+mkdir -p /data/sbfspot
+
+cat > "$ENVF" <<ENVEOF
+MQ_HOST='${MQ_HOST}'
+MQ_PORT='${MQ_PORT}'
+MQ_USER='${MQ_USER}'
+MQ_PASS='${MQ_PASS}'
+STATUS_TOPIC='${STATUS_TOPIC}'
+LOGLEVEL='$(bashio::config 'LogLevel')'
+ENVEOF
+chmod 600 "$ENVF"
+
+pub() { mosquitto_pub -h "$MQ_HOST" -p "$MQ_PORT" -u "$MQ_USER" -P "$MQ_PASS" -r -t "$1" -m "$2"; }
+
+DEV="\"device\":{\"identifiers\":[\"sbfspot_${PLANT}\"],\"name\":\"SMA inverter (SBFspot)\",\"manufacturer\":\"SMA\",\"model\":\"Sunny Boy (Bluetooth)\"}"
+
+# key|name|unit|device_class|state_class|topic(state/status)|icon
+while IFS='|' read -r key name unit dc sc src icon; do
+  [ -z "$key" ] && continue
+  topic="$STATE_TOPIC"; [ "$src" = "status" ] && topic="$STATUS_TOPIC"; [ "$src" = "lastok" ] && topic="${STATUS_TOPIC}/last_ok"
+  extra=""
+  [ -n "$unit" ] && extra="${extra},\"unit_of_measurement\":\"${unit}\""
+  [ -n "$dc" ] && extra="${extra},\"device_class\":\"${dc}\""
+  [ -n "$sc" ] && extra="${extra},\"state_class\":\"${sc}\""
+  [ -n "$icon" ] && extra="${extra},\"icon\":\"${icon}\""
+  [ "$src" != "state" ] && extra="${extra},\"entity_category\":\"diagnostic\""
+  oid="sbfspot_${PLANT}_$(echo "$key" | tr 'A-Z' 'a-z')"
+  pub "homeassistant/sensor/sbfspot_${PLANT}/${key}/config" \
+    "{\"name\":\"${name}\",\"unique_id\":\"${oid}\",\"default_entity_id\":\"sensor.${oid}\",\"state_topic\":\"${topic}\",\"value_template\":\"{{ value_json.${key} }}\"${extra},${DEV}}"
+done <<'SENSORS'
+PACTot|AC power|W|power|measurement|state|
+EToday|Energy today|kWh|energy|total_increasing|state|
+ETotal|Energy total|kWh|energy|total_increasing|state|
+GridFreq|Grid frequency|Hz|frequency|measurement|state|
+UAC1|AC voltage|V|voltage|measurement|state|
+IAC1|AC current|A|current|measurement|state|
+PDCTot|DC power|W|power|measurement|state|
+PDC1|DC power string 1|W|power|measurement|state|
+UDC1|DC voltage string 1|V|voltage|measurement|state|
+IDC1|DC current string 1|A|current|measurement|state|
+PDC2|DC power string 2|W|power|measurement|state|
+UDC2|DC voltage string 2|V|voltage|measurement|state|
+IDC2|DC current string 2|A|current|measurement|state|
+InvTemperature|Inverter temperature|°C|temperature|measurement|state|
+InvStatus|Device status||||state|mdi:information-outline
+InvGridRelay|Grid relay||||state|mdi:electric-switch
+BTSignal|Bluetooth signal|%||measurement|state|mdi:bluetooth
+Timestamp|Last reading||||state|mdi:clock-outline
+result|Last poll result||||status|mdi:check-network-outline
+duration|Last poll duration|s|duration|measurement|status|
+last_ok|Last successful poll||timestamp||lastok|
+SENSORS
+
+bashio::log.info "Discovery published for plant '${PLANT}'. Poll schedule: ${CRON}"
+echo "SHELL=/bin/bash" > /etc/crontabs/root
+echo "${CRON} /usr/bin/sbfspot/run-poll.sh > /proc/1/fd/1 2>&1" >> /etc/crontabs/root
+
+# One poll straight away so you don't wait for the first cron tick.
+/usr/bin/sbfspot/run-poll.sh force || true
+exec /usr/sbin/crond -f
