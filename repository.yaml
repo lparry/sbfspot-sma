@@ -1,5 +1,5 @@
 ---
-# https://developers.home-assistant.io/docs/add-ons/repository#repository-configuration
-name: SBFspot for HA
-url: "https://github.com/habuild/hassio-addons"
-maintainer: HasQT <https://community.home-assistant.io/u/hasqt>
+# https://developers.home-assistant.io/docs/apps/repository#repository-configuration
+name: SBFspot (local)
+url: "https://github.com/lparry-ai/sbfspot-local"
+maintainer: lparry-ai
