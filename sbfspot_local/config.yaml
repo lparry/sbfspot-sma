@@ -1,5 +1,5 @@
 name: SBFspot (local)
-version: "0.1.0"
+version: "0.2.0"
 slug: sbfspot_local
 description: SBFspot over Bluetooth for the SMA inverter, every minute, MQTT only (no database)
 url: "https://github.com/habuild/hassio-addons"
@@ -10,6 +10,8 @@ startup: application
 boot: auto
 host_network: true
 host_dbus: true
+# Talk to the Supervisor over the per-app Unix socket only (no TCP token).
+supervisor_api_tcp: false
 services:
   - mqtt:need
 options:
